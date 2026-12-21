@@ -16,6 +16,7 @@ constexpr int BacklightPin = 42;
 constexpr int FramePeriodMs = 50;
 constexpr uint32_t SpiHz = 24000000;
 constexpr int Pixels = aquarium::Size * aquarium::Size;
+constexpr aquarium::Orientation DefaultOrientation{1, false};
 
 class Panel : public Adafruit_ST7789 {
 public:
@@ -35,7 +36,7 @@ public:
 
 Panel panel;
 Preferences settings;
-aquarium::Orientation orientation{0, true};
+aquarium::Orientation orientation = DefaultOrientation;
 bool alternateOffset = false;
 bool inverted = true;
 bool bgr = false;
@@ -46,6 +47,10 @@ bool sceneReady = false;
 uint32_t lastFrame = 0;
 uint32_t framesSent = 0;
 uint32_t lastTransferUs = 0;
+
+uint8_t orientationSetting() {
+    return orientation.turns | (orientation.mirror ? 4 : 0);
+}
 
 void status(Print& out) {
     out.printf("Prism Aquarium | ST7789 240x240 | mode=%s rotation=%u mirror=%u "
@@ -74,11 +79,18 @@ void handleSerial(Stream& port) {
         int command = port.read();
         if (command == '\r' || command == '\n') continue;
 
-        uint8_t oldOrientation = orientation.turns | (orientation.mirror ? 4 : 0);
+        uint8_t oldOrientation = orientationSetting();
         switch (command) {
             case 'p': orientation.mirror = true; break;
             case 'd': orientation.mirror = false; break;
             case 'r': orientation.turns = (orientation.turns + 1) % 4; break;
+            case 'm':
+                // The renderer mirrors after rotation. On odd turns, flip its other screen axis.
+                orientation.mirror = !orientation.mirror;
+                if (orientation.turns % 2 != 0) {
+                    orientation.turns = (orientation.turns + 2) % 4;
+                }
+                break;
             case 't': calibration = !calibration; break;
             case 'y':
                 alternateOffset = !alternateOffset;
@@ -99,10 +111,10 @@ void handleSerial(Stream& port) {
                 status(port);
                 continue;
             default:
-                port.println("p prism / d direct / r rotate / t test / y row / i invert / c RGB-BGR / ? status");
+                port.println("m mirror scene / r rotate / t test / p mirror panel / d unmirror panel / y row / i invert / c RGB-BGR / ? status");
                 continue;
         }
-        uint8_t newOrientation = orientation.turns | (orientation.mirror ? 4 : 0);
+        uint8_t newOrientation = orientationSetting();
         if (preferencesReady && newOrientation != oldOrientation) {
             settings.putUChar("orientation", newOrientation);
         }
@@ -118,7 +130,7 @@ void setup() {
     Serial0.begin(115200);
     preferencesReady = settings.begin("prism-aquarium", false);
     if (preferencesReady) {
-        uint8_t saved = settings.getUChar("orientation", 4);
+        uint8_t saved = settings.getUChar("orientation", orientationSetting());
         orientation = {uint8_t(saved & 3), bool(saved & 4)};
         alternateOffset = settings.getBool("alternate-row", false);
         inverted = settings.getBool("inverted", true);
